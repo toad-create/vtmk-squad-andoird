@@ -13,4 +13,20 @@ class Store(ctx: Context) {
     var login: String
         get() = p.getString("login", "") ?: ""
         set(v) { p.edit().putString("login", v).apply() }
+
+    var autoJoin: Boolean
+        get() = p.getBoolean("autoJoin", true)
+        set(v) { p.edit().putBoolean("autoJoin", v).apply() }
+    var noise: Boolean
+        get() = p.getBoolean("noise", true)
+        set(v) { p.edit().putBoolean("noise", v).apply() }
+    var echo: Boolean
+        get() = p.getBoolean("echo", true)
+        set(v) { p.edit().putBoolean("echo", v).apply() }
+    var agc: Boolean
+        get() = p.getBoolean("agc", true)
+        set(v) { p.edit().putBoolean("agc", v).apply() }
+    var lastVoice: Long
+        get() = p.getLong("lastVoice", 0L)
+        set(v) { p.edit().putLong("lastVoice", v).apply() }
 }

@@ -2,6 +2,9 @@ package hu.vtmk.squad
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.app.Activity
+import android.media.projection.MediaProjectionManager
+import android.content.Context
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -9,6 +12,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.viewinterop.AndroidView
+import io.livekit.android.renderer.TextureViewRenderer
+import io.livekit.android.room.track.VideoTrack
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -136,6 +148,40 @@ fun MainScreen(vm: AppVm) {
         if (needed.isEmpty()) vm.joinVoice(room, null) else { pending = room; permission.launch(needed.toTypedArray()) }
     }
 
+    val startPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.tryAutoJoin() }
+    LaunchedEffect(Unit) {
+        val needed = ArrayList<String>()
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        if (needed.isNotEmpty()) startPermissions.launch(needed.toTypedArray())
+    }
+    LaunchedEffect(vm.rooms.size, vm.me) { vm.tryAutoJoin() }
+
+    // A képernyő ébren marad, amíg hangcsatornában vagy.
+    val view = LocalView.current
+    val inVoice = vm.voiceRoom != null
+    DisposableEffect(inVoice) {
+        view.keepScreenOn = inVoice
+        onDispose { view.keepScreenOn = false }
+    }
+
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) vm.toggleCamera() }
+    val screenCapture = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) vm.startScreen(data)
+    }
+    fun onCamera() {
+        if (vm.cameraOn || ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) vm.toggleCamera()
+        else cameraPermission.launch(Manifest.permission.CAMERA)
+    }
+    fun onScreen() {
+        if (vm.screenOn) vm.stopScreen()
+        else {
+            val mpm = ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            screenCapture.launch(mpm.createScreenCaptureIntent())
+        }
+    }
+
     BackHandler(enabled = vm.chatRoom != null) { vm.closeRoom() }
     Column(Modifier.fillMaxSize()) {
         TopBar(vm)
@@ -143,8 +189,10 @@ fun MainScreen(vm: AppVm) {
             val chat = vm.chatRoom
             if (chat == null) RoomList(vm, ::requestJoin) else ChatView(vm, chat, ::requestJoin)
         }
-        if (vm.voiceRoom != null) VoiceBar(vm)
+        if (vm.tiles.isNotEmpty()) VideoStrip(vm)
+        if (vm.voiceRoom != null) VoiceBar(vm, ::onCamera, ::onScreen)
     }
+    if (vm.showSettings) SettingsDialog(vm)
     vm.passwordFor?.let { room ->
         var pw by remember { mutableStateOf("") }
         AlertDialog(
@@ -165,6 +213,7 @@ private fun TopBar(vm: AppVm) {
             if (!vm.online) Text(stringResource(R.string.reconnecting), color = Accent, fontSize = 12.sp)
             else vm.me?.let { Text(it.name, color = Mut, fontSize = 12.sp) }
         }
+        TextButton(onClick = { vm.showSettings = true }) { Text("⚙") }
         TextButton(onClick = { vm.logout() }) { Text(stringResource(R.string.logout)) }
     }
 }
@@ -264,12 +313,76 @@ private fun MessageRow(m: Msg) {
 }
 
 @Composable
-private fun VoiceBar(vm: AppVm) {
+private fun VoiceBar(vm: AppVm, onCamera: () -> Unit, onScreen: () -> Unit) {
     val name = vm.rooms.firstOrNull { it.id == vm.voiceRoom }?.name ?: ""
-    Row(Modifier.fillMaxWidth().background(Color(0xFF16213B)).padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(stringResource(R.string.in_voice, name), modifier = Modifier.weight(1f), fontSize = 13.sp, maxLines = 1)
-        OutlinedButton(onClick = { vm.toggleMic() }) { Text(if (vm.micMuted) "🔇" else "🎤") }
-        OutlinedButton(onClick = { vm.toggleSpeaker() }) { Text(if (vm.speaker) "🔊" else "📞") }
-        Button(onClick = { vm.leaveVoice() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5484D))) { Text("✕") }
+    val pad = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+    Column(Modifier.fillMaxWidth().background(Color(0xFF16213B)).padding(8.dp)) {
+        Text(stringResource(R.string.in_voice, name), fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(bottom = 6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(onClick = { vm.toggleMic() }, contentPadding = pad, modifier = Modifier.weight(1f)) { Text(if (vm.micMuted) "🔇" else "🎤") }
+            OutlinedButton(onClick = onCamera, contentPadding = pad, modifier = Modifier.weight(1f),
+                colors = if (vm.cameraOn) ButtonDefaults.outlinedButtonColors(containerColor = Brand) else ButtonDefaults.outlinedButtonColors()) { Text("📷") }
+            OutlinedButton(onClick = onScreen, contentPadding = pad, modifier = Modifier.weight(1f),
+                colors = if (vm.screenOn) ButtonDefaults.outlinedButtonColors(containerColor = Brand) else ButtonDefaults.outlinedButtonColors()) { Text("🖥") }
+            OutlinedButton(onClick = { vm.toggleSpeaker() }, contentPadding = pad, modifier = Modifier.weight(1f)) { Text(if (vm.speaker) "🔊" else "📞") }
+            Button(onClick = { vm.leaveVoice() }, contentPadding = pad, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5484D))) { Text("✕") }
+        }
     }
+}
+
+/** A szobában látható kamerák és képernyők, egymás mellett görgethetően. */
+@Composable
+private fun VideoStrip(vm: AppVm) {
+    LazyRow(Modifier.fillMaxWidth().height(170.dp).background(Color(0xFF080B16)).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(vm.tiles, key = { it.key }) { t ->
+            Box(Modifier.width(if (t.screen) 280.dp else 160.dp).fillMaxSize().background(Color.Black, RoundedCornerShape(8.dp))) {
+                VideoView(t.track, Modifier.fillMaxSize())
+                Text((if (t.screen) "🖥 " else "📷 ") + t.name, fontSize = 11.sp, color = Color.White,
+                    modifier = Modifier.align(Alignment.BottomStart).background(Color(0x99000000)).padding(horizontal = 6.dp, vertical = 2.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoView(track: VideoTrack, modifier: Modifier) {
+    AndroidView(
+        modifier = modifier,
+        factory = { c ->
+            TextureViewRenderer(c).also { r ->
+                Voice.currentRoom?.initVideoRenderer(r)
+                track.addRenderer(r)
+            }
+        },
+        onRelease = { r -> try { track.removeRenderer(r) } catch (_: Exception) { }; try { r.release() } catch (_: Exception) { } },
+    )
+}
+
+@Composable
+private fun SettingsDialog(vm: AppVm) {
+    var auto by remember { mutableStateOf(vm.autoJoin) }
+    var ns by remember { mutableStateOf(vm.noise) }
+    var ec by remember { mutableStateOf(vm.echo) }
+    var ag by remember { mutableStateOf(vm.agc) }
+    @Composable fun row(label: String, v: Boolean, set: (Boolean) -> Unit) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, modifier = Modifier.weight(1f))
+            Switch(checked = v, onCheckedChange = set)
+        }
+    }
+    AlertDialog(
+        onDismissRequest = { vm.showSettings = false },
+        title = { Text("Beállítások") },
+        text = {
+            Column {
+                row("Automatikus belépés az első csatornába", auto) { auto = it }
+                row("Zajszűrés (pl. kézzörgés)", ns) { ns = it }
+                row("Visszhangszűrés", ec) { ec = it }
+                row("Automatikus hangerő", ag) { ag = it }
+                Text("A hangbeállítások a következő csatlakozásnál lépnek életbe.", color = Mut, fontSize = 12.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.saveSettings(auto, ns, ec, ag) }) { Text(stringResource(R.string.ok)) } },
+        dismissButton = { TextButton(onClick = { vm.showSettings = false }) { Text(stringResource(R.string.cancel)) } },
+    )
 }

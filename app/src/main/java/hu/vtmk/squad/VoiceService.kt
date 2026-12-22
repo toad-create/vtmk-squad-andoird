@@ -33,7 +33,12 @@ class VoiceService : Service() {
             .setOngoing(true)
             .build()
         try {
-            ServiceCompat.startForeground(this, 1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            // A képernyőmegosztás típusa csak a megosztási engedély megadása után kérhető.
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            if (intent?.getBooleanExtra("projection", false) == true && Build.VERSION.SDK_INT >= 29) {
+                type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            }
+            ServiceCompat.startForeground(this, 1, n, type)
         } catch (e: Exception) {
             stopSelf()
         }

@@ -12,8 +12,8 @@ android {
         applicationId = "hu.vtmk.squad"
         minSdk = 24          // Android 7.0: Samsung Galaxy XCover 4 es ujabb
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     // A kulcs szandekosan nyilvanos: az alkalmazas oldalrol telepitett (nem Play Store), a kulcs csak az

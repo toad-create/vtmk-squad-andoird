@@ -1,7 +1,9 @@
 package hu.vtmk.squad
 
 import android.app.Application
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.mutableStateMapOf
@@ -44,6 +46,16 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
     var speaker by mutableStateOf(true)
     var speaking by mutableStateOf<Set<Long>>(emptySet())
     var passwordFor by mutableStateOf<Room?>(null)
+
+    var tiles by mutableStateOf<List<VideoTile>>(emptyList())
+    var cameraOn by mutableStateOf(false)
+    var screenOn by mutableStateOf(false)
+    var showSettings by mutableStateOf(false)
+    var autoJoin by mutableStateOf(store.autoJoin)
+    var noise by mutableStateOf(store.noise)
+    var echo by mutableStateOf(store.echo)
+    var agc by mutableStateOf(store.agc)
+    private var autoDone = false
 
     private var ws: WebSocket? = null
     private var generation = 0
@@ -135,6 +147,9 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
                 applyState(ev.getJSONObject("state"))
                 chatRoom?.let { loadMessages(it) }
                 sendState()
+                val vr = voiceRoom
+                if (vr != null && !Voice.connected) rooms.firstOrNull { it.id == vr }?.let { joinVoice(it, null, silent = true) }
+                else tryAutoJoin()
             }
             "presence" -> {
                 val m = ev.getJSONObject("member").toMember()
@@ -202,22 +217,35 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------ hang
 
-    fun joinVoice(room: Room, password: String?) {
+    /** Beléptet az utoljára használt (vagy az első szabad) hangcsatornába, ha a beállítás ezt kéri. */
+    fun tryAutoJoin() {
+        if (autoDone || !autoJoin || voiceRoom != null || rooms.isEmpty()) return
+        if (ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        val pos = me?.position ?: 0
+        val canAll = me?.perms?.contains("manage_rooms") == true
+        val ok = { r: Room -> !r.hasPassword && (canAll || r.minPosition <= pos) }
+        val room = rooms.firstOrNull { it.id == store.lastVoice && ok(it) } ?: treeOrder(rooms).map { it.first }.firstOrNull(ok) ?: return
+        autoDone = true
+        joinVoice(room, null, silent = true)
+    }
+
+    fun joinVoice(room: Room, password: String?, silent: Boolean = false) {
         viewModelScope.launch {
             try {
                 val body = JSONObject()
                 if (!password.isNullOrEmpty()) body.put("password", password)
                 val res = Api.call("POST", "/api/rooms/${room.id}/join", body)
-                Voice.connect(app, res.getString("url"), res.getString("token"), micMuted, speaker)
+                Voice.connect(app, res.getString("url"), res.getString("token"), micMuted, speaker, noise, echo, agc)
                 voiceRoom = room.id
+                store.lastVoice = room.id
                 passwordFor = null
                 ContextCompat.startForegroundService(app, Intent(app, VoiceService::class.java).putExtra("room", room.name))
                 startSpeakingPoll()
                 sendState()
             } catch (e: ApiException) {
-                if (e.code == "room_locked") passwordFor = room else error = e.message
+                if (silent) Unit else if (e.code == "room_locked") passwordFor = room else error = e.message
             } catch (e: Exception) {
-                error = e.message ?: e.toString()
+                if (!silent) error = e.message ?: e.toString()
             }
         }
     }
@@ -226,6 +254,7 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
         if (voiceRoom == null && !Voice.connected) return
         voiceRoom = null
         speaking = emptySet()
+        tiles = emptyList(); cameraOn = false; screenOn = false
         speakJob?.cancel()
         Voice.disconnect()
         app.stopService(Intent(app, VoiceService::class.java))
@@ -243,11 +272,47 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
         Voice.setSpeaker(speaker)
     }
 
+    fun toggleCamera() {
+        val want = !cameraOn
+        cameraOn = want
+        viewModelScope.launch {
+            try { Voice.setCamera(want) } catch (e: Exception) { cameraOn = !want; error = e.message ?: e.toString() }
+        }
+    }
+
+    /** A megosztási engedély megérkezett: előtér-szolgáltatás képernyő-típussal, majd a megosztás indul. */
+    fun startScreen(data: Intent) {
+        val name = rooms.firstOrNull { it.id == voiceRoom }?.name ?: ""
+        ContextCompat.startForegroundService(app, Intent(app, VoiceService::class.java).putExtra("room", name).putExtra("projection", true))
+        viewModelScope.launch {
+            try {
+                delay(500)
+                Voice.setScreen(true, data)
+                screenOn = true
+            } catch (e: Exception) { error = e.message ?: e.toString() }
+        }
+    }
+
+    fun stopScreen() {
+        screenOn = false
+        viewModelScope.launch { try { Voice.setScreen(false, null) } catch (_: Exception) { } }
+        val name = rooms.firstOrNull { it.id == voiceRoom }?.name ?: ""
+        if (voiceRoom != null) ContextCompat.startForegroundService(app, Intent(app, VoiceService::class.java).putExtra("room", name))
+    }
+
+    fun saveSettings(auto: Boolean, ns: Boolean, ec: Boolean, ag: Boolean) {
+        autoJoin = auto; noise = ns; echo = ec; agc = ag
+        store.autoJoin = auto; store.noise = ns; store.echo = ec; store.agc = ag
+        showSettings = false
+    }
+
     private fun startSpeakingPoll() {
         speakJob?.cancel()
         speakJob = viewModelScope.launch {
             while (isActive) {
                 speaking = Voice.speakingUsers(me?.id)
+                val t = Voice.videoTiles()
+                if (t != tiles) tiles = t
                 delay(400)
             }
         }

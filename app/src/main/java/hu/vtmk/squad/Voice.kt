@@ -1,15 +1,23 @@
 package hu.vtmk.squad
 
 import android.app.Application
+import android.content.Intent
 import com.twilio.audioswitch.AudioDevice
-import io.livekit.android.LiveKit
 import io.livekit.android.AudioOptions
+import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
+import io.livekit.android.RoomOptions
 import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.room.Room as LkRoom
+import io.livekit.android.room.track.LocalAudioTrackOptions
+import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+
+/** Egy látható videó: valakinek a kamerája vagy a képernyője. */
+data class VideoTile(val key: String, val name: String, val screen: Boolean, val track: VideoTrack)
 
 /** A LiveKit hangkapcsolat. Egyszerre egy hangszoba lehet nyitva. */
 object Voice {
@@ -18,8 +26,10 @@ object Voice {
     private val scope = CoroutineScope(Dispatchers.Default)
 
     val connected: Boolean get() = room != null
+    val currentRoom: LkRoom? get() = room
 
-    suspend fun connect(app: Application, url: String, token: String, muted: Boolean, speaker: Boolean) {
+    suspend fun connect(app: Application, url: String, token: String, muted: Boolean, speaker: Boolean,
+                        noise: Boolean, echo: Boolean, agc: Boolean) {
         disconnect()
         val handler = AudioSwitchHandler(app)
         handler.preferredDeviceList = if (speaker) {
@@ -29,7 +39,13 @@ object Voice {
             listOf(AudioDevice.BluetoothHeadset::class.java, AudioDevice.WiredHeadset::class.java,
                 AudioDevice.Earpiece::class.java, AudioDevice.Speakerphone::class.java)
         }
-        val r = LiveKit.create(appContext = app, overrides = LiveKitOverrides(audioOptions = AudioOptions(audioHandler = handler)))
+        val options = RoomOptions(
+            audioTrackCaptureDefaults = LocalAudioTrackOptions(
+                noiseSuppression = noise, echoCancellation = echo, autoGainControl = agc,
+                highPassFilter = noise, typingNoiseDetection = noise,
+            ),
+        )
+        val r = LiveKit.create(appContext = app, options = options, overrides = LiveKitOverrides(audioOptions = AudioOptions(audioHandler = handler)))
         r.connect(url, token)
         room = r
         audio = handler
@@ -39,6 +55,18 @@ object Voice {
     fun setMic(on: Boolean) {
         val r = room ?: return
         scope.launch { try { r.localParticipant.setMicrophoneEnabled(on) } catch (_: Exception) { } }
+    }
+
+    /** Kamera be/ki. A hibát (pl. nincs engedély) a hívó kapja meg. */
+    suspend fun setCamera(on: Boolean) {
+        val r = room ?: return
+        r.localParticipant.setCameraEnabled(on)
+    }
+
+    /** Teljes képernyő megosztása. A data a MediaProjection engedély eredménye (be kapcsoláshoz). */
+    suspend fun setScreen(on: Boolean, data: Intent?) {
+        val r = room ?: return
+        r.localParticipant.setScreenShareEnabled(on, data)
     }
 
     fun setSpeaker(on: Boolean) {
@@ -62,6 +90,24 @@ object Voice {
             if (p.isSpeaking) p.identity?.value?.removePrefix("u")?.toLongOrNull()?.let { out.add(it) }
         }
         if (selfId != null && r.localParticipant.isSpeaking) out.add(selfId)
+        return out
+    }
+
+    /** Minden látható kamera- és képernyőkép a szobában (a sajátod is). */
+    fun videoTiles(): List<VideoTile> {
+        val r = room ?: return emptyList()
+        val out = ArrayList<VideoTile>()
+        fun collect(name: String, pubs: List<Pair<io.livekit.android.room.track.TrackPublication, Track?>>) {
+            for ((pub, track) in pubs) {
+                val v = track as? VideoTrack ?: continue
+                val screen = pub.source == Track.Source.SCREEN_SHARE
+                out.add(VideoTile("${pub.sid}" + (if (screen) "s" else "c"), name, screen, v))
+            }
+        }
+        collect(r.localParticipant.name?.takeIf { it.isNotEmpty() } ?: "Te", r.localParticipant.videoTrackPublications)
+        for (p in r.remoteParticipants.values) {
+            collect(p.name?.takeIf { it.isNotEmpty() } ?: (p.identity?.value ?: ""), p.videoTrackPublications)
+        }
         return out
     }
 }
