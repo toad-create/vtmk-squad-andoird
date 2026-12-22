@@ -1,16 +1,14 @@
 workflows:
-  android-debug:
-    name: Android Debug APK
-    max_build_duration: 60
+  android-apk:
+    name: Android APK
+    instance_type: mac_mini_m2
+    max_build_duration: 30
     environment:
       java: 17
     scripts:
-      - name: Set up local.properties
+      - name: Gradle wrapper + APK
         script: |
-          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/local.properties"
-      - name: Build Android debug APK
-        script: |
-          chmod +x ./gradlew
-          ./gradlew assembleDebug
+          gradle wrapper --gradle-version 8.9
+          ./gradlew --no-daemon assembleRelease
     artifacts:
-      - app/build/outputs/**/*.apk
+      - app/build/outputs/apk/release/*.apk
