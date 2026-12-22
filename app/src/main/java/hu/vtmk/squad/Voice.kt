@@ -3,6 +3,7 @@ package hu.vtmk.squad
 import android.app.Application
 import com.twilio.audioswitch.AudioDevice
 import io.livekit.android.LiveKit
+import io.livekit.android.AudioOptions
 import io.livekit.android.LiveKitOverrides
 import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.room.Room as LkRoom
@@ -28,7 +29,7 @@ object Voice {
             listOf(AudioDevice.BluetoothHeadset::class.java, AudioDevice.WiredHeadset::class.java,
                 AudioDevice.Earpiece::class.java, AudioDevice.Speakerphone::class.java)
         }
-        val r = LiveKit.create(appContext = app, overrides = LiveKitOverrides(audioHandler = handler))
+        val r = LiveKit.create(appContext = app, overrides = LiveKitOverrides(audioOptions = AudioOptions(audioHandler = handler)))
         r.connect(url, token)
         room = r
         audio = handler
