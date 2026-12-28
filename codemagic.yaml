@@ -6,9 +6,18 @@ workflows:
     environment:
       java: 17
     scripts:
+      - name: Ellenorzes
+        script: |
+          git log -1 --oneline
+          git remote -v
+          pwd
+          ls -la . app
+          cat settings.gradle.kts
       - name: Gradle wrapper + APK
         script: |
+          set -e
           gradle wrapper --gradle-version 8.9
-          ./gradlew --no-daemon assembleRelease
+          ./gradlew --no-daemon projects
+          ./gradlew --no-daemon :app:assembleRelease
     artifacts:
       - app/build/outputs/apk/release/*.apk
