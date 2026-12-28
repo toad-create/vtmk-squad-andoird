@@ -8,6 +8,8 @@ import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
 import io.livekit.android.RoomOptions
 import io.livekit.android.audio.AudioSwitchHandler
+import io.livekit.android.room.track.CameraPosition
+import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.Room as LkRoom
 import io.livekit.android.room.track.LocalAudioTrackOptions
 import io.livekit.android.room.track.Track
@@ -61,6 +63,13 @@ object Voice {
     suspend fun setCamera(on: Boolean) {
         val r = room ?: return
         r.localParticipant.setCameraEnabled(on)
+    }
+
+    /** Váltás az előlapi és a hátsó kamera között, a megosztás leállítása nélkül. */
+    fun switchCamera() {
+        val track = room?.localParticipant?.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack ?: return
+        val next = if (track.options.position == CameraPosition.BACK) CameraPosition.FRONT else CameraPosition.BACK
+        track.switchCamera(position = next)
     }
 
     /** Teljes képernyő megosztása. A data a MediaProjection engedély eredménye (be kapcsoláshoz). */

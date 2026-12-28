@@ -322,6 +322,7 @@ private fun VoiceBar(vm: AppVm, onCamera: () -> Unit, onScreen: () -> Unit) {
             OutlinedButton(onClick = { vm.toggleMic() }, contentPadding = pad, modifier = Modifier.weight(1f)) { Text(if (vm.micMuted) "🔇" else "🎤") }
             OutlinedButton(onClick = onCamera, contentPadding = pad, modifier = Modifier.weight(1f),
                 colors = if (vm.cameraOn) ButtonDefaults.outlinedButtonColors(containerColor = Brand) else ButtonDefaults.outlinedButtonColors()) { Text("📷") }
+            if (vm.cameraOn) OutlinedButton(onClick = { vm.switchCamera() }, contentPadding = pad, modifier = Modifier.weight(1f)) { Text("🔄") }
             OutlinedButton(onClick = onScreen, contentPadding = pad, modifier = Modifier.weight(1f),
                 colors = if (vm.screenOn) ButtonDefaults.outlinedButtonColors(containerColor = Brand) else ButtonDefaults.outlinedButtonColors()) { Text("🖥") }
             OutlinedButton(onClick = { vm.toggleSpeaker() }, contentPadding = pad, modifier = Modifier.weight(1f)) { Text(if (vm.speaker) "🔊" else "📞") }

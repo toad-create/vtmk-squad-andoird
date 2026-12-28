@@ -280,6 +280,10 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun switchCamera() {
+        try { Voice.switchCamera() } catch (e: Exception) { error = e.message ?: e.toString() }
+    }
+
     /** A megosztási engedély megérkezett: előtér-szolgáltatás képernyő-típussal, majd a megosztás indul. */
     fun startScreen(data: Intent) {
         val name = rooms.firstOrNull { it.id == voiceRoom }?.name ?: ""
