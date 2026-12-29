@@ -1,6 +1,4 @@
 <resources>
-    <string name="server">Serveradresse</string>
-    <string name="server_hint">z. B. https://squad.beispiel.de</string>
     <string name="login_name">E-Mail oder Benutzername</string>
     <string name="email">E-Mail</string>
     <string name="username">Benutzername</string>
@@ -30,4 +28,11 @@
     <string name="reconnecting">Verbinde neu…</string>
     <string name="restricted">Für einen höheren Rang reserviert</string>
     <string name="license_locked">Dieser Server ist gesperrt: Die Lizenz ist nicht aktiv.</string>
+    <string name="dns_error">Die Serveradresse konnte nicht aufgelöst werden. Prüfe deine Internetverbindung und versuche es erneut.</string>
+    <string name="media_start_failed">Die Freigabe konnte nicht gestartet werden.</string>
+    <string name="camera_switch">Kamera wechseln</string>
+    <string name="camera_switch_failed">Die Kamera konnte nicht gewechselt werden.</string>
+    <string name="device_banned">Dieses Gerät ist für VTMK Squad gesperrt.</string>
+    <string name="device_unavailable">Die Geräte-ID ist nicht verfügbar. Entsperre dein Telefon und versuche es erneut.</string>
+    <string name="device_sign_in_again">Melde dich erneut an, um dieses Gerät zu verknüpfen.</string>
 </resources>

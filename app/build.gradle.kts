@@ -12,8 +12,8 @@ android {
         applicationId = "hu.vtmk.squad"
         minSdk = 24          // Android 7.0: Samsung Galaxy XCover 4 es ujabb
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 10
+        versionName = "0.2.6"
     }
 
     // A kulcs szandekosan nyilvanos: az alkalmazas oldalrol telepitett (nem Play Store), a kulcs csak az
@@ -52,6 +52,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.livekit:livekit-android:2.5.0")
 }

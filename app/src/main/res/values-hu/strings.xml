@@ -1,6 +1,4 @@
 <resources>
-    <string name="server">Szerver címe</string>
-    <string name="server_hint">pl. https://squad.pelda.hu</string>
     <string name="login_name">E-mail vagy felhasználónév</string>
     <string name="email">E-mail</string>
     <string name="username">Felhasználónév</string>
@@ -30,4 +28,11 @@
     <string name="reconnecting">Újracsatlakozás…</string>
     <string name="restricted">Magasabb rangnak fenntartva</string>
     <string name="license_locked">A szerver zárolt: a licenc nem aktív.</string>
+    <string name="dns_error">A szervercím feloldása sikertelen. Ellenőrizd az internetkapcsolatot, majd próbáld újra.</string>
+    <string name="media_start_failed">A megosztás nem indult el.</string>
+    <string name="camera_switch">Kamera váltása</string>
+    <string name="camera_switch_failed">Nem sikerült kamerát váltani.</string>
+    <string name="device_banned">Ez az eszköz ki van tiltva a VTMK Squadból.</string>
+    <string name="device_unavailable">Az eszközazonosító nem érhető el. Oldd fel a telefont, majd próbáld újra.</string>
+    <string name="device_sign_in_again">Jelentkezz be újra az eszköz összekapcsolásához.</string>
 </resources>

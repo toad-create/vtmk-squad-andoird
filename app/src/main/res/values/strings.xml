@@ -1,7 +1,5 @@
 <resources>
     <string name="app_name">VTMK SQUAD</string>
-    <string name="server">Server address</string>
-    <string name="server_hint">e.g. https://squad.example.com</string>
     <string name="login_name">E-mail or username</string>
     <string name="email">E-mail</string>
     <string name="username">Username</string>
@@ -31,4 +29,11 @@
     <string name="reconnecting">Reconnecting…</string>
     <string name="restricted">Reserved for a higher rank</string>
     <string name="license_locked">This server is locked: the licence is not active.</string>
+    <string name="dns_error">The server address could not be resolved. Check your internet connection and try again.</string>
+    <string name="media_start_failed">Sharing could not start.</string>
+    <string name="camera_switch">Switch camera</string>
+    <string name="camera_switch_failed">Could not switch cameras.</string>
+    <string name="device_banned">This device is banned from VTMK Squad.</string>
+    <string name="device_unavailable">The device ID is unavailable. Unlock your phone and try again.</string>
+    <string name="device_sign_in_again">Sign in again to link this device.</string>
 </resources>

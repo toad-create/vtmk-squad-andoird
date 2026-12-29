@@ -4,15 +4,22 @@ import android.content.Context
 
 class Store(ctx: Context) {
     private val p = ctx.getSharedPreferences("squad", Context.MODE_PRIVATE)
-    var server: String
-        get() = p.getString("server", "") ?: ""
-        set(v) { p.edit().putString("server", v).apply() }
     var token: String
         get() = p.getString("token", "") ?: ""
         set(v) { p.edit().putString("token", v).apply() }
-    var login: String
+    val login: String
         get() = p.getString("login", "") ?: ""
-        set(v) { p.edit().putString("login", v).apply() }
+
+    fun restoreSession(serverAddress: String): String {
+        if (p.getString("server", null) == serverAddress) return token
+        // A másik szerveren mentett munkamenet és szobaazonosító nem használható itt.
+        p.edit().remove("server").remove("token").remove("login").remove("lastVoice").apply()
+        return ""
+    }
+
+    fun saveSession(serverAddress: String, token: String, login: String) {
+        p.edit().putString("server", serverAddress).putString("token", token).putString("login", login).apply()
+    }
 
     var autoJoin: Boolean
         get() = p.getBoolean("autoJoin", true)

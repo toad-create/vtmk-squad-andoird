@@ -5,6 +5,10 @@ import android.content.pm.PackageManager
 import android.app.Activity
 import android.media.projection.MediaProjectionManager
 import android.content.Context
+import android.graphics.Point
+import android.hardware.display.DisplayManager
+import android.view.Display
+import android.view.WindowManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -21,6 +25,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
 import io.livekit.android.renderer.TextureViewRenderer
 import io.livekit.android.room.track.VideoTrack
+import livekit.org.webrtc.RendererCommon
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,12 +47,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -70,39 +77,51 @@ import java.util.Locale
 private val Bg = Color(0xFF0B0F1C)
 private val Card = Color(0xFF131A2D)
 private val Line = Color(0xFF222C45)
-private val Brand = Color(0xFF2F6BFF)
+private val Brand = Color(0xFF99B5FF)
+private val Action = Color(0xFF254EAA)
+private val Danger = Color(0xFFA42B3A)
 private val Accent = Color(0xFFFF9A1F)
-private val Mut = Color(0xFF8F9AB5)
+private val Foreground = Color(0xFFF2F5FF)
+private val Mut = Color(0xFFB7C2DE)
 private val Good = Color(0xFF12B76A)
 
 @Composable
 fun SquadTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = darkColorScheme(primary = Brand, secondary = Accent, background = Bg, surface = Card, onBackground = Color(0xFFE8ECF6), onSurface = Color(0xFFE8ECF6)),
+        colorScheme = darkColorScheme(
+            primary = Brand,
+            secondary = Accent,
+            background = Bg,
+            onBackground = Foreground,
+            surface = Card,
+            onSurface = Foreground,
+            onSurfaceVariant = Mut,
+        ),
         content = content,
     )
 }
 
 @Composable
 fun App(vm: AppVm) {
-    Box(Modifier.fillMaxSize().background(Bg).statusBarsPadding().navigationBarsPadding()) {
-        when (vm.screen) {
-            Screen.Login -> LoginScreen(vm)
-            Screen.Main -> MainScreen(vm)
-        }
-        vm.error?.let { msg ->
-            AlertDialog(
-                onDismissRequest = { vm.error = null },
-                confirmButton = { TextButton(onClick = { vm.error = null }) { Text(stringResource(R.string.ok)) } },
-                text = { Text(msg) },
-            )
+    Surface(modifier = Modifier.fillMaxSize(), color = Bg, contentColor = Foreground) {
+        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            when (vm.screen) {
+                Screen.Login -> LoginScreen(vm)
+                Screen.Main -> MainScreen(vm)
+            }
+            vm.error?.let { msg ->
+                AlertDialog(
+                    onDismissRequest = { vm.error = null },
+                    confirmButton = { TextButton(onClick = { vm.error = null }) { Text(stringResource(R.string.ok)) } },
+                    text = { Text(msg) },
+                )
+            }
         }
     }
 }
 
 @Composable
 fun LoginScreen(vm: AppVm) {
-    var server by remember { mutableStateOf(vm.store.server) }
     var login by remember { mutableStateOf(vm.store.login) }
     var name by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -110,8 +129,6 @@ fun LoginScreen(vm: AppVm) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
         Text("VTMK SQUAD", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = Accent)
         Spacer(Modifier.height(20.dp))
-        OutlinedTextField(server, { server = it }, label = { Text(stringResource(R.string.server)) }, placeholder = { Text(stringResource(R.string.server_hint)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(8.dp))
         if (register) {
             OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.username)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
@@ -123,13 +140,23 @@ fun LoginScreen(vm: AppVm) {
         OutlinedTextField(password, { password = it }, label = { Text(stringResource(R.string.password)) }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(16.dp))
         Button(
-            onClick = { if (register) vm.signUp(server, name, login, password) else vm.signIn(server, login, password) },
+            onClick = { if (register) vm.signUp(name, login, password) else vm.signIn(login, password) },
             enabled = !vm.busy, modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = Brand),
+            colors = ButtonDefaults.buttonColors(containerColor = Action, contentColor = Foreground, disabledContentColor = Mut),
         ) { Text(stringResource(if (register) R.string.sign_up else R.string.sign_in)) }
         TextButton(onClick = { register = !register }) { Text(stringResource(if (register) R.string.have_account else R.string.no_account)) }
         if (vm.busy) Text(stringResource(R.string.connecting), color = Mut)
     }
+}
+
+@Suppress("DEPRECATION")
+private fun displaySize(context: Context): Point {
+    val windows = context.getSystemService(WindowManager::class.java)
+    if (Build.VERSION.SDK_INT >= 30) {
+        val bounds = windows.maximumWindowMetrics.bounds
+        return Point(bounds.width(), bounds.height())
+    }
+    return Point().also { windows.defaultDisplay.getRealSize(it) }
 }
 
 @Composable
@@ -168,8 +195,31 @@ fun MainScreen(vm: AppVm) {
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) vm.toggleCamera() }
     val screenCapture = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data
-        if (result.resultCode == Activity.RESULT_OK && data != null) vm.startScreen(data)
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            val size = displaySize(ctx)
+            vm.startScreen(data, size.x, size.y)
+        }
     }
+    DisposableEffect(vm.screenOn, ctx) {
+        if (!vm.screenOn) {
+            onDispose { }
+        } else {
+            val manager = ctx.getSystemService(DisplayManager::class.java)
+            val listener = object : DisplayManager.DisplayListener {
+                override fun onDisplayAdded(displayId: Int) = Unit
+                override fun onDisplayRemoved(displayId: Int) = Unit
+                override fun onDisplayChanged(displayId: Int) {
+                    if (displayId == Display.DEFAULT_DISPLAY) {
+                        val size = displaySize(ctx)
+                        vm.resizeScreen(size.x, size.y)
+                    }
+                }
+            }
+            manager.registerDisplayListener(listener, null)
+            onDispose { manager.unregisterDisplayListener(listener) }
+        }
+    }
+
     fun onCamera() {
         if (vm.cameraOn || ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) vm.toggleCamera()
         else cameraPermission.launch(Manifest.permission.CAMERA)
@@ -234,8 +284,8 @@ private fun RoomList(vm: AppVm, join: (Room) -> Unit) {
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (room.hasPassword || reserved) "🔒 " else "# ", color = Mut)
-                    Text(room.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    if (unread > 0) Text("$unread", color = Color.White, modifier = Modifier.background(Color(0xFFE5484D), RoundedCornerShape(10.dp)).padding(horizontal = 7.dp, vertical = 1.dp), fontSize = 12.sp)
+                    Text(room.name, color = Foreground, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    if (unread > 0) Text("$unread", color = Foreground, modifier = Modifier.background(Danger, RoundedCornerShape(10.dp)).padding(horizontal = 7.dp, vertical = 1.dp), fontSize = 12.sp)
                     Spacer(Modifier.padding(4.dp))
                     if (!reserved) OutlinedButton(onClick = { join(room) }) {
                         Text(if (vm.voiceRoom == room.id) "🔊" else "🎧", fontSize = 16.sp)
@@ -247,7 +297,7 @@ private fun RoomList(vm: AppVm, join: (Room) -> Unit) {
                     val talking = m.id in vm.speaking
                     Text(
                         (if (talking) "🔊 " else "• ") + m.name + (if (m.micMuted || m.serverMuted) "  🔇" else ""),
-                        color = if (talking) Good else Color(0xFFCBD5EE), fontSize = 14.sp,
+                        color = if (talking) Good else Foreground, fontSize = 14.sp,
                         modifier = Modifier.padding(start = 12.dp, top = 2.dp),
                     )
                 }
@@ -278,7 +328,7 @@ private fun ChatView(vm: AppVm, roomId: Long, join: (Room) -> Unit) {
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { vm.closeRoom() }) { Text("‹ " + stringResource(R.string.back)) }
-            Text("# " + (room?.name ?: ""), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("# " + (room?.name ?: ""), color = Foreground, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (room != null) OutlinedButton(onClick = { join(room) }) { Text("🎧 " + stringResource(R.string.join_voice), fontSize = 12.sp) }
         }
         if (list.isEmpty()) Text(stringResource(R.string.no_messages), color = Mut, modifier = Modifier.padding(16.dp).weight(1f))
@@ -286,9 +336,16 @@ private fun ChatView(vm: AppVm, roomId: Long, join: (Room) -> Unit) {
             items(list, key = { it.id }) { m -> MessageRow(m) }
         }
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(text, { text = it }, placeholder = { Text(stringResource(R.string.message_hint)) }, modifier = Modifier.weight(1f), maxLines = 4)
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                placeholder = { Text(stringResource(R.string.message_hint), color = Mut) },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = Foreground),
+                modifier = Modifier.weight(1f),
+                maxLines = 4,
+            )
             Spacer(Modifier.padding(4.dp))
-            Button(onClick = { vm.send(text); text = "" }, colors = ButtonDefaults.buttonColors(containerColor = Brand)) { Text(stringResource(R.string.send)) }
+            Button(onClick = { vm.send(text); text = "" }, colors = ButtonDefaults.buttonColors(containerColor = Action, contentColor = Foreground)) { Text(stringResource(R.string.send)) }
         }
     }
 }
@@ -302,7 +359,7 @@ private fun MessageRow(m: Msg) {
             Text(m.userName, fontWeight = FontWeight.Bold, color = Accent, fontSize = 14.sp)
             Text("  " + timeFmt.format(Date(m.createdAt * 1000)), color = Mut, fontSize = 12.sp)
         }
-        if (m.text.isNotEmpty()) Text(m.text)
+        if (m.text.isNotEmpty()) Text(m.text, color = Foreground)
         if (m.fileId != null) {
             if (m.fileMime?.startsWith("image/") == true) {
                 AsyncImage(model = Api.fileUrl(m.fileId), contentDescription = m.fileName, contentScale = ContentScale.Fit,
@@ -320,13 +377,21 @@ private fun VoiceBar(vm: AppVm, onCamera: () -> Unit, onScreen: () -> Unit) {
         Text(stringResource(R.string.in_voice, name), fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(bottom = 6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(onClick = { vm.toggleMic() }, contentPadding = pad, modifier = Modifier.weight(1f)) { Text(if (vm.micMuted) "🔇" else "🎤") }
-            OutlinedButton(onClick = onCamera, contentPadding = pad, modifier = Modifier.weight(1f),
-                colors = if (vm.cameraOn) ButtonDefaults.outlinedButtonColors(containerColor = Brand) else ButtonDefaults.outlinedButtonColors()) { Text("📷") }
-            if (vm.cameraOn) OutlinedButton(onClick = { vm.switchCamera() }, contentPadding = pad, modifier = Modifier.weight(1f)) { Text("🔄") }
-            OutlinedButton(onClick = onScreen, contentPadding = pad, modifier = Modifier.weight(1f),
-                colors = if (vm.screenOn) ButtonDefaults.outlinedButtonColors(containerColor = Brand) else ButtonDefaults.outlinedButtonColors()) { Text("🖥") }
+            OutlinedButton(onClick = onCamera, enabled = !vm.cameraChanging, contentPadding = pad, modifier = Modifier.weight(1f),
+                colors = if (vm.cameraOn) ButtonDefaults.outlinedButtonColors(containerColor = Action, contentColor = Foreground) else ButtonDefaults.outlinedButtonColors()) { Text("📷") }
+            OutlinedButton(onClick = onScreen, enabled = !vm.screenChanging, contentPadding = pad, modifier = Modifier.weight(1f),
+                colors = if (vm.screenOn) ButtonDefaults.outlinedButtonColors(containerColor = Action, contentColor = Foreground) else ButtonDefaults.outlinedButtonColors()) { Text("🖥") }
             OutlinedButton(onClick = { vm.toggleSpeaker() }, contentPadding = pad, modifier = Modifier.weight(1f)) { Text(if (vm.speaker) "🔊" else "📞") }
-            Button(onClick = { vm.leaveVoice() }, contentPadding = pad, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5484D))) { Text("✕") }
+            Button(onClick = { vm.leaveVoice() }, contentPadding = pad, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Danger, contentColor = Foreground)) { Text("✕") }
+        }
+        if (vm.cameraOn && vm.canSwitchCamera) {
+            OutlinedButton(
+                onClick = vm::switchCamera,
+                enabled = !vm.cameraChanging,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            ) {
+                Text(stringResource(R.string.camera_switch))
+            }
         }
     }
 }
@@ -337,7 +402,7 @@ private fun VideoStrip(vm: AppVm) {
     LazyRow(Modifier.fillMaxWidth().height(170.dp).background(Color(0xFF080B16)).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(vm.tiles, key = { it.key }) { t ->
             Box(Modifier.width(if (t.screen) 280.dp else 160.dp).fillMaxSize().background(Color.Black, RoundedCornerShape(8.dp))) {
-                VideoView(t.track, Modifier.fillMaxSize())
+                key(t.track) { VideoView(t.track, Modifier.fillMaxSize(), fitScreen = t.screen) }
                 Text((if (t.screen) "🖥 " else "📷 ") + t.name, fontSize = 11.sp, color = Color.White,
                     modifier = Modifier.align(Alignment.BottomStart).background(Color(0x99000000)).padding(horizontal = 6.dp, vertical = 2.dp))
             }
@@ -346,12 +411,13 @@ private fun VideoStrip(vm: AppVm) {
 }
 
 @Composable
-private fun VideoView(track: VideoTrack, modifier: Modifier) {
+private fun VideoView(track: VideoTrack, modifier: Modifier, fitScreen: Boolean) {
     AndroidView(
         modifier = modifier,
         factory = { c ->
             TextureViewRenderer(c).also { r ->
                 Voice.currentRoom?.initVideoRenderer(r)
+                if (fitScreen) r.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
                 track.addRenderer(r)
             }
         },

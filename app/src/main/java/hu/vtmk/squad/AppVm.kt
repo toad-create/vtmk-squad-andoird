@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -21,11 +22,14 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.net.UnknownHostException
 
 enum class Screen { Login, Main }
 
 class AppVm(private val app: Application) : AndroidViewModel(app) {
     val store = Store(app)
+    val canSwitchCamera = app.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA) &&
+        app.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FRONT)
 
     var screen by mutableStateOf(Screen.Login)
     var busy by mutableStateOf(false)
@@ -49,7 +53,13 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
 
     var tiles by mutableStateOf<List<VideoTile>>(emptyList())
     var cameraOn by mutableStateOf(false)
+        private set
+    var cameraChanging by mutableStateOf(false)
+        private set
     var screenOn by mutableStateOf(false)
+        private set
+    var screenChanging by mutableStateOf(false)
+        private set
     var showSettings by mutableStateOf(false)
     var autoJoin by mutableStateOf(store.autoJoin)
     var noise by mutableStateOf(store.noise)
@@ -60,37 +70,71 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
     private var ws: WebSocket? = null
     private var generation = 0
     private var speakJob: Job? = null
+    private var cameraSwitchJob: Job? = null
 
     init {
-        if (store.token.isNotEmpty() && store.server.isNotEmpty()) {
-            Api.base = store.server
-            Api.token = store.token
-            screen = Screen.Main
-            connectWs()
-        }
+        Api.token = store.restoreSession(Api.base)
+        if (Api.token.isNotEmpty()) restoreSession()
     }
 
     // ------------------------------------------------------------------ belépés
 
-    fun signIn(server: String, login: String, password: String) = authenticate(server, "/api/login", JSONObject().put("login", login.trim()).put("password", password), login)
-
-    fun signUp(server: String, name: String, email: String, password: String) =
-        authenticate(server, "/api/register", JSONObject().put("name", name.trim()).put("email", email.trim()).put("password", password), email)
-
-    private fun authenticate(server: String, path: String, body: JSONObject, login: String) {
-        val base = Api.normalize(server)
-        if (base.isEmpty()) { error = app.getString(R.string.server); return }
-        busy = true; error = null
+    private fun restoreSession() {
+        busy = true
         viewModelScope.launch {
             try {
-                Api.base = base; Api.token = ""
-                val res = Api.call("POST", path, body, auth = false)
-                Api.token = res.getString("token")
-                store.server = base; store.token = Api.token; store.login = login
+                verifySession()
                 screen = Screen.Main
                 connectWs()
             } catch (e: ApiException) {
-                error = if (e.status == 402) app.getString(R.string.license_locked) else e.message
+                if (e.status == 401 || e.status == 403) logout()
+                error = sessionError(e)
+            } catch (_: UnknownHostException) {
+                error = app.getString(R.string.dns_error)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.localizedMessage ?: e.toString()
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private suspend fun verifySession() {
+        Api.call("GET", "/api/state", deviceId = SquadDevice.identifier(app))
+    }
+
+    private fun sessionError(e: ApiException): String? = when (e.code) {
+        "device_banned" -> app.getString(R.string.device_banned)
+        "device_unavailable" -> app.getString(R.string.device_unavailable)
+        "device_required", "unauthorized" -> app.getString(R.string.device_sign_in_again)
+        else -> if (e.status == 402) app.getString(R.string.license_locked) else e.message
+    }
+
+    fun signIn(login: String, password: String) =
+        authenticate("/api/login", JSONObject().put("login", login.trim()).put("password", password), login)
+
+    fun signUp(name: String, email: String, password: String) =
+        authenticate("/api/register", JSONObject().put("name", name.trim()).put("email", email.trim()).put("password", password), email)
+
+    private fun authenticate(path: String, body: JSONObject, login: String) {
+        if (busy) return
+        busy = true; error = null
+        viewModelScope.launch {
+            try {
+                Api.token = ""
+                val res = Api.call("POST", path, body, auth = false, deviceId = SquadDevice.identifier(app))
+                Api.token = res.getString("token")
+                store.saveSession(Api.base, Api.token, login)
+                screen = Screen.Main
+                connectWs()
+            } catch (e: ApiException) {
+                error = sessionError(e)
+            } catch (_: UnknownHostException) {
+                error = app.getString(R.string.dns_error)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 error = e.message ?: e.toString()
             } finally { busy = false }
@@ -126,7 +170,19 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.Main) {
             if (gen != generation) return@launch
             online = false
-            if (code == 401) { logout(); return@launch }
+            if (code == 401 || code == 403) {
+                try {
+                    verifySession()
+                } catch (e: ApiException) {
+                    if (gen == generation && (e.status == 401 || e.status == 403)) {
+                        logout()
+                        error = sessionError(e)
+                        return@launch
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: java.io.IOException) { }
+            }
             delay(3000)
             if (gen == generation && screen == Screen.Main) connectWs()
         }
@@ -176,6 +232,10 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
             }
             "kicked", "server_muted" -> if (ev.optString("type") == "kicked") leaveVoice()
             "moved" -> rooms.firstOrNull { it.id == ev.optLong("room_id") }?.let { joinVoice(it, null) }
+            "device_banned", "device_required" -> {
+                logout()
+                error = app.getString(if (ev.optString("type") == "device_banned") R.string.device_banned else R.string.device_sign_in_again)
+            }
             "banned" -> logout()
         }
     }
@@ -235,7 +295,11 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
                 val body = JSONObject()
                 if (!password.isNullOrEmpty()) body.put("password", password)
                 val res = Api.call("POST", "/api/rooms/${room.id}/join", body)
+                cameraSwitchJob?.cancel()
                 Voice.connect(app, res.getString("url"), res.getString("token"), micMuted, speaker, noise, echo, agc)
+                tiles = emptyList()
+                cameraOn = false
+                screenOn = false
                 voiceRoom = room.id
                 store.lastVoice = room.id
                 passwordFor = null
@@ -256,6 +320,7 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
         speaking = emptySet()
         tiles = emptyList(); cameraOn = false; screenOn = false
         speakJob?.cancel()
+        cameraSwitchJob?.cancel()
         Voice.disconnect()
         app.stopService(Intent(app, VoiceService::class.java))
         viewModelScope.launch { try { Api.call("POST", "/api/voice/leave") } catch (_: Exception) { } }
@@ -273,35 +338,104 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleCamera() {
-        val want = !cameraOn
-        cameraOn = want
+        val room = Voice.currentRoom ?: return
+        if (cameraChanging) return
+        val enable = !cameraOn
+        cameraChanging = true
         viewModelScope.launch {
-            try { Voice.setCamera(want) } catch (e: Exception) { cameraOn = !want; error = e.message ?: e.toString() }
+            try {
+                val active = Voice.setCamera(enable)
+                if (Voice.currentRoom !== room) return@launch
+                cameraOn = active
+                refreshVideoTiles()
+                if (enable && !active) error = app.getString(R.string.media_start_failed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (Voice.currentRoom === room) error = e.message ?: e.toString()
+            } finally {
+                cameraChanging = false
+            }
         }
     }
 
     fun switchCamera() {
-        try { Voice.switchCamera() } catch (e: Exception) { error = e.message ?: e.toString() }
+        val room = Voice.currentRoom ?: return
+        if (!cameraOn || cameraChanging || !canSwitchCamera) return
+        cameraChanging = true
+        cameraSwitchJob = viewModelScope.launch {
+            try {
+                val switched = Voice.switchCamera()
+                if (Voice.currentRoom === room && !switched) {
+                    error = app.getString(R.string.camera_switch_failed)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (Voice.currentRoom === room) error = e.message ?: e.toString()
+            } finally {
+                cameraChanging = false
+            }
+        }
     }
 
-    /** A megosztási engedély megérkezett: előtér-szolgáltatás képernyő-típussal, majd a megosztás indul. */
-    fun startScreen(data: Intent) {
-        val name = rooms.firstOrNull { it.id == voiceRoom }?.name ?: ""
-        ContextCompat.startForegroundService(app, Intent(app, VoiceService::class.java).putExtra("room", name).putExtra("projection", true))
+    /** A MediaProjection csak az előtér-szolgáltatás elindítása után kezdhető meg. */
+    fun startScreen(data: Intent, displayWidth: Int, displayHeight: Int) {
+        val room = Voice.currentRoom ?: return
+        if (screenChanging || screenOn) return
+        screenChanging = true
         viewModelScope.launch {
             try {
+                updateProjectionService(active = true)
                 delay(500)
-                Voice.setScreen(true, data)
-                screenOn = true
-            } catch (e: Exception) { error = e.message ?: e.toString() }
+                if (Voice.currentRoom !== room) return@launch
+                val active = Voice.startScreen(data, screenShareCapture(displayWidth, displayHeight))
+                if (Voice.currentRoom !== room) return@launch
+                screenOn = active
+                refreshVideoTiles()
+                if (!active) error = app.getString(R.string.media_start_failed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (Voice.currentRoom === room) error = e.message ?: e.toString()
+            } finally {
+                screenChanging = false
+                if (Voice.currentRoom === room && !screenOn) updateProjectionService(active = false)
+            }
+        }
+    }
+
+    fun resizeScreen(displayWidth: Int, displayHeight: Int) {
+        if (!screenOn || screenChanging) return
+        try {
+            Voice.resizeScreen(screenShareCapture(displayWidth, displayHeight))
+        } catch (_: IllegalStateException) {
+            // A MediaProjection közben leállhatott; a következő állapotfrissítés eltávolítja.
         }
     }
 
     fun stopScreen() {
-        screenOn = false
-        viewModelScope.launch { try { Voice.setScreen(false, null) } catch (_: Exception) { } }
-        val name = rooms.firstOrNull { it.id == voiceRoom }?.name ?: ""
-        if (voiceRoom != null) ContextCompat.startForegroundService(app, Intent(app, VoiceService::class.java).putExtra("room", name))
+        if (screenChanging) return
+        try {
+            Voice.stopScreen()
+            screenOn = false
+            refreshVideoTiles()
+            updateProjectionService(active = false)
+        } catch (e: Exception) {
+            error = e.message ?: e.toString()
+        }
+    }
+
+    private fun updateProjectionService(active: Boolean) {
+        val roomId = voiceRoom ?: return
+        val name = rooms.firstOrNull { it.id == roomId }?.name.orEmpty()
+        val intent = Intent(app, VoiceService::class.java).putExtra("room", name).putExtra("projection", active)
+        ContextCompat.startForegroundService(app, intent)
+    }
+
+    private fun refreshVideoTiles() {
+        val visible = Voice.videoTiles()
+        if (visible != tiles) tiles = visible
     }
 
     fun saveSettings(auto: Boolean, ns: Boolean, ec: Boolean, ag: Boolean) {
@@ -315,8 +449,11 @@ class AppVm(private val app: Application) : AndroidViewModel(app) {
         speakJob = viewModelScope.launch {
             while (isActive) {
                 speaking = Voice.speakingUsers(me?.id)
-                val t = Voice.videoTiles()
-                if (t != tiles) tiles = t
+                if (screenOn && !screenChanging && !Voice.refreshScreenShare()) {
+                    screenOn = false
+                    updateProjectionService(active = false)
+                }
+                refreshVideoTiles()
                 delay(400)
             }
         }
